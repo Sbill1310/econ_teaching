@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Law of Large Numbers — FTSE100 Simulation</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #f4f6fb;
+      min-height: 100vh;
+      padding: 32px 24px;
+    }
+
+    .header {
+      background: #1e3a5f;
+      border-radius: 10px;
+      padding: 18px 28px;
+      margin-bottom: 20px;
+    }
+    .header h1 { color: white; font-size: 22px; font-weight: 700; }
+    .header p  { color: #a8c4e0; font-size: 14px; margin-top: 6px; }
+
+    .context {
+      background: white;
+      border-left: 4px solid #1e3a5f;
+      border-radius: 10px;
+      padding: 14px 20px;
+      margin-bottom: 20px;
+      font-size: 14px;
+      color: #333;
+      line-height: 1.6;
+    }
+
+    .stats {
+      display: flex;
+      gap: 14px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    .stat-box {
+      background: white;
+      border-radius: 8px;
+      padding: 14px 18px;
+      flex: 1 1 130px;
+      text-align: center;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    }
+    .stat-box .label { font-size: 12px; color: #888; margin-bottom: 4px; }
+    .stat-box .value { font-size: 24px; font-weight: 700; }
+
+    .chart-wrap {
+      background: white;
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    }
+
+    .controls {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 11px 24px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    #btn-start  { background: #1e3a5f; color: white; }
+    #btn-reset  { background: white; color: #1e3a5f; border: 2px solid #1e3a5f; }
+
+    .speed-group { display: flex; align-items: center; gap: 8px; margin-left: 4px; }
+    .speed-group span { font-size: 13px; color: #555; }
+    .speed-btn {
+      background: white;
+      color: #1e3a5f;
+      border: 2px solid #1e3a5f !important;
+      border-radius: 6px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 400;
+    }
+    .speed-btn.active { background: #1e3a5f; color: white; font-weight: 600; }
+
+    .note {
+      background: #eaf4ea;
+      border-left: 4px solid #27ae60;
+      border-radius: 10px;
+      padding: 14px 20px;
+      font-size: 14px;
+      color: #2c6e2c;
+      line-height: 1.6;
+      display: none;
+    }
+    .note.visible { display: block; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h1>The Law of Large Numbers</h1>
+    <p>Simulating FTSE100 daily movements — does the index rise or fall?</p>
+  </div>
+
+  <div class="context">
+    Based on historical data, the FTSE100 has risen on <strong>55.2%</strong> of trading days.
+    Each trial simulates one trading day. Watch how the relative frequency (blue line) converges
+    toward the true probability (green dashed line) as the number of observations grows.
+  </div>
+
+  <div class="stats">
+    <div class="stat-box">
+      <div class="label">Trials so far</div>
+      <div class="value" id="stat-n" style="color:#1e3a5f">0</div>
+    </div>
+    <div class="stat-box">
+      <div class="label">Relative frequency</div>
+      <div class="value" id="stat-freq" style="color:#2a7abf">—</div>
+    </div>
+    <div class="stat-box">
+      <div class="label">True probability</div>
+      <div class="value" style="color:#27ae60">55.2%</div>
+    </div>
+    <div class="stat-box">
+      <div class="label">Difference</div>
+      <div class="value" id="stat-diff" style="color:#e67e22">—</div>
+    </div>
+  </div>
+
+  <div class="chart-wrap">
+    <canvas id="myChart" height="120"></canvas>
+  </div>
+
+  <div class="controls">
+    <button id="btn-start">▶ Start Simulation</button>
+    <button id="btn-reset" disabled>Reset</button>
+    <div class="speed-group">
+      <span>Speed:</span>
+      <button class="speed-btn" data-speed="80">Slow</button>
+      <button class="speed-btn active" data-speed="20">Medium</button>
+      <button class="speed-btn" data-speed="2">Fast</button>
+    </div>
+  </div>
+
+  <div class="note" id="finish-note">
+    <strong>Notice:</strong> With few trials the blue line fluctuates wildly. As n grows it settles
+    progressively closer to the true probability of 55.2%. This is the law of large numbers in action —
+    more data means more reliable probability estimates.
+  </div>
+
+<script>
+  const TRUE_PROB = 0.552;
+  const MAX_TRIALS = 500;
+  const STEPS_PER_TICK = 1;
+
+  let trials = [];
+  let running = false;
+  let finished = false;
+  let intervalId = null;
+  let speed = 20;
+
+  // ── Chart setup ──────────────────────────────────────────────
+  const ctx = document.getElementById('myChart').getContext('2d');
+  const chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: 'Relative frequency',
+          data: [],
+          borderColor: '#2a7abf',
+          borderWidth: 2,
+          pointRadius: 0,
+          tension: 0.2,
+        },
+        {
+          label: 'True probability (55.2%)',
+          data: [],
+          borderColor: '#27ae60',
+          borderWidth: 2,
+          borderDash: [6, 4],
+          pointRadius: 0,
+        }
+      ]
+    },
+    options: {
+      animation: false,
+      scales: {
+        x: {
+          title: { display: true, text: 'Number of trials (n)', font: { size: 12 }, color: '#666' },
+          ticks: { maxTicksLimit: 10, font: { size: 11 } }
+        },
+        y: {
+          min: 0.2,
+          max: 0.9,
+          title: { display: true, text: 'Relative frequency', font: { size: 12 }, color: '#666' },
+          ticks: {
+            font: { size: 11 },
+            callback: v => (v * 100).toFixed(0) + '%'
+          }
+        }
+      },
+      plugins: {
+        legend: { position: 'top' },
+        tooltip: {
+          callbacks: {
+            label: ctx => ctx.dataset.label + ': ' + (ctx.parsed.y * 100).toFixed(1) + '%'
+          }
+        }
+      }
+    }
+  });
+
+  // ── Simulation logic ─────────────────────────────────────────
+  function step() {
+    for (let i = 0; i < STEPS_PER_TICK; i++) {
+      if (trials.length >= MAX_TRIALS) return finish();
+      trials.push(Math.random() < TRUE_PROB ? 1 : 0);
+    }
+    const n = trials.length;
+    const freq = trials.reduce((a, b) => a + b, 0) / n;
+
+    // Update stats
+    document.getElementById('stat-n').textContent = n.toLocaleString();
+    document.getElementById('stat-freq').textContent = (freq * 100).toFixed(1) + '%';
+    document.getElementById('stat-diff').textContent = Math.abs(freq - TRUE_PROB).toFixed(4);
+
+    // Update chart
+    chart.data.labels.push(n);
+    chart.data.datasets[0].data.push(freq);
+    chart.data.datasets[1].data.push(TRUE_PROB);
+    chart.update('none');
+
+    if (trials.length >= MAX_TRIALS) finish();
+  }
+
+  function finish() {
+    clearInterval(intervalId);
+    running = false;
+    finished = true;
+    document.getElementById('btn-start').textContent = '↺ Restart';
+    document.getElementById('finish-note').classList.add('visible');
+  }
+
+  function reset() {
+    clearInterval(intervalId);
+    running = false;
+    finished = false;
+    trials = [];
+    chart.data.labels = [];
+    chart.data.datasets[0].data = [];
+    chart.data.datasets[1].data = [];
+    chart.update('none');
+    document.getElementById('stat-n').textContent = '0';
+    document.getElementById('stat-freq').textContent = '—';
+    document.getElementById('stat-diff').textContent = '—';
+    document.getElementById('btn-start').textContent = '▶ Start Simulation';
+    document.getElementById('btn-reset').disabled = true;
+    document.getElementById('finish-note').classList.remove('visible');
+  }
+
+  function startSim() {
+    if (finished) { reset(); return; }
+    if (running) {
+      clearInterval(intervalId);
+      running = false;
+      document.getElementById('btn-start').textContent = '▶ Resume';
+      return;
+    }
+    running = true;
+    document.getElementById('btn-start').textContent = '⏸ Pause';
+    document.getElementById('btn-reset').disabled = false;
+    intervalId = setInterval(step, speed);
+  }
+
+  // ── Button listeners ─────────────────────────────────────────
+  document.getElementById('btn-start').addEventListener('click', startSim);
+  document.getElementById('btn-reset').addEventListener('click', reset);
+
+  document.querySelectorAll('.speed-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.speed-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      speed = parseInt(btn.dataset.speed);
+      if (running) {
+        clearInterval(intervalId);
+        intervalId = setInterval(step, speed);
+      }
+    });
+  });
+</script>
+</body>
+</html>
